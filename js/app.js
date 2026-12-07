@@ -18,6 +18,7 @@
         document.body.classList.remove('no-scroll', 'sheet-open', 'menu-open');
         $('#suggest').hidden = true;
         PMS.onWishlist = null;
+        $('#app-info').hidden = view !== PMS.views.home;
 
         // A fresh element per page, so no earlier page's handlers survive.
         const old = $('#app-content');
