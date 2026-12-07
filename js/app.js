@@ -133,3 +133,78 @@
     });
 
 })(PMS);
+
+// ===== Sideways-scrolling strips: arrows, mouse drag and wheel (touch already swipes) =====
+(function (PMS) {
+    const STRIPS = '.catbar .container, .tabs, .rail, .cat-tiles';
+
+    function enhance(strip) {
+        if (strip.dataset.scroller) return;
+        strip.dataset.scroller = '1';
+        const wrap = document.createElement('div');
+        wrap.className = 'scroller';
+        strip.before(wrap);
+        wrap.append(strip);
+
+        const button = (direction, side, label) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'scroll-btn ' + side;
+            b.setAttribute('aria-label', label);
+            b.innerHTML = PMS.icon(side);
+            b.onclick = () => strip.scrollBy({ left: direction * strip.clientWidth * 0.7, behavior: 'smooth' });
+            wrap.append(b);
+            return b;
+        };
+        const prev = button(-1, 'left', 'Scroll left'), next = button(1, 'right', 'Scroll right');
+        const room = () => strip.scrollWidth - strip.clientWidth;
+        const update = () => {
+            prev.hidden = strip.scrollLeft <= 2;
+            next.hidden = strip.scrollLeft >= room() - 2;
+        };
+        strip.addEventListener('scroll', update, { passive: true });
+        new ResizeObserver(update).observe(strip);
+        new MutationObserver(update).observe(strip, { childList: true });
+
+        let startX = null, startLeft = 0, dragged = false;
+        strip.addEventListener('pointerdown', e => {
+            dragged = false;
+            if (e.pointerType !== 'mouse' || e.button) return;
+            startX = e.clientX;
+            startLeft = strip.scrollLeft;
+        });
+        strip.addEventListener('pointermove', e => {
+            if (startX == null) return;
+            if (!e.buttons) { startX = null; return; }
+            const dx = e.clientX - startX;
+            if (!dragged && Math.abs(dx) > 6 && room() > 0) {
+                dragged = true;
+                strip.setPointerCapture(e.pointerId);
+                strip.classList.add('dragging');
+            }
+            if (dragged) strip.scrollLeft = startLeft - dx;
+        });
+        const end = () => { startX = null; strip.classList.remove('dragging'); };
+        strip.addEventListener('pointerup', end);
+        strip.addEventListener('pointercancel', end);
+        strip.addEventListener('dragstart', e => e.preventDefault());
+        // A drag must not also open the link or press the button underneath.
+        strip.addEventListener('click', e => { if (dragged) { e.preventDefault(); e.stopPropagation(); dragged = false; } }, true);
+
+        // The wheel moves the thin menu strips only; over product rows it keeps scrolling the page.
+        if (strip.matches('.catbar .container, .tabs')) strip.addEventListener('wheel', e => {
+            if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+            const can = e.deltaY > 0 ? strip.scrollLeft < room() - 1 : strip.scrollLeft > 0;
+            if (!can) return;
+            e.preventDefault();
+            strip.scrollLeft += e.deltaY;
+        }, { passive: false });
+        update();
+    }
+
+    const scan = () => document.querySelectorAll(STRIPS).forEach(enhance);
+    document.addEventListener('DOMContentLoaded', () => {
+        new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+        scan();
+    });
+})(PMS);
