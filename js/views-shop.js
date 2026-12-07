@@ -283,6 +283,64 @@
         drawFilters(); chips(); drawResults();
     };
 
+    // Full-size viewer: arrow buttons, keyboard arrows, drag or swipe, mouse wheel, thumbnails.
+    function viewImages(title, images, start, onClose) {
+        const many = images.length > 1;
+        let at = start, fromX = null, wheelAt = 0;
+        const m = PMS.modal({
+            title, size: 'xl',
+            body: `<div class="viewer">
+                <div class="viewer-stage ${many ? 'many' : ''}"><img class="zoomed" alt="${esc(title)}" draggable="false">
+                    ${many ? `<button type="button" class="stage-nav prev" data-v="-1" aria-label="Previous image">${icon('left')}</button>
+                    <button type="button" class="stage-nav next" data-v="1" aria-label="Next image">${icon('right')}</button>` : ''}</div>
+                ${many ? `<p class="viewer-count muted" aria-live="polite"></p><div class="viewer-thumbs">${images.map((src, i) =>
+                    `<button type="button" class="gthumb" data-to="${i}" aria-label="Image ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>` : ''}</div>`,
+            onClose: () => { document.removeEventListener('keydown', onKey); onClose(at); }
+        });
+        const img = $('.zoomed', m.el), area = $('.viewer-stage', m.el);
+
+        function go(i) {
+            at = (i + images.length) % images.length;
+            img.src = images[at];
+            if (!many) return;
+            $('.viewer-count', m.el).textContent = `${at + 1} / ${images.length}`;
+            $$('[data-to]', m.el).forEach((t, n) => t.classList.toggle('active', n === at));
+            $(`[data-to="${at}"]`, m.el).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+        function onKey(e) {
+            if (!m.el.isConnected) return document.removeEventListener('keydown', onKey); // page changed
+            const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+            if (step && many) { e.preventDefault(); go(at + step); }
+        }
+        document.addEventListener('keydown', onKey);
+
+        m.el.addEventListener('click', e => {
+            const b = e.target.closest('[data-v],[data-to]');
+            if (b) go(b.dataset.to ? Number(b.dataset.to) : at + Number(b.dataset.v));
+        });
+        if (many) {
+            area.addEventListener('pointerdown', e => {
+                if (e.target.closest('button')) return;
+                fromX = e.clientX;
+                area.setPointerCapture(e.pointerId);
+            });
+            area.addEventListener('pointerup', e => {
+                if (fromX != null && Math.abs(e.clientX - fromX) > 40) go(at + (e.clientX < fromX ? 1 : -1));
+                fromX = null;
+            });
+            area.addEventListener('pointercancel', () => { fromX = null; });
+            area.addEventListener('wheel', e => {
+                e.preventDefault();
+                const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                // One step per gesture: trackpads send a burst of small events.
+                if (Math.abs(delta) < 8 || Date.now() - wheelAt < 350) return;
+                wheelAt = Date.now();
+                go(at + (delta > 0 ? 1 : -1));
+            }, { passive: false });
+        }
+        go(at);
+    }
+
     // ---------- Product page ----------
     PMS.views.product = async function (el, params, alive) {
         el.innerHTML = PMS.spinner();
@@ -359,7 +417,8 @@
             startX = null;
         });
         stage.addEventListener('click', e => {
-            if (e.target.classList.contains('zoomable')) PMS.modal({ title: p.name, size: 'xl', body: `<img class="zoomed" src="${esc(media[at].src)}" alt="">` });
+            // Photos come first in `media`, so the positions match.
+            if (e.target.classList.contains('zoomable')) viewImages(p.name, p.images, at, show);
         });
 
         const qty = () => Math.max(1, Math.min(9999, parseInt($('#qty', el)?.value, 10) || 1));

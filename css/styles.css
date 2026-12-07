@@ -251,7 +251,13 @@ a.card-title:hover { color: var(--primary); }
 .stage-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-lg); display: grid; place-items: center; }
 .stage-nav.prev { left: 8px; }
 .stage-nav.next { right: 8px; }
-.zoomed { max-height: 78vh; margin: auto; }
+.viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.viewer-stage { position: relative; height: min(64vh, 640px); touch-action: pan-y; user-select: none; }
+.viewer-stage.many { cursor: grab; }
+.viewer-stage.many:active { cursor: grabbing; }
+.zoomed { width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
+.viewer-count { text-align: center; font-size: .85rem; }
+.viewer-thumbs { display: flex; justify-content: safe center; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
 .pdp-info { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .pdp-info h3 { margin-top: 12px; }
 .pdp-info > .btn { align-self: flex-start; }
