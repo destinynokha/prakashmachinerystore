@@ -1,9 +1,9 @@
-// ===== Google Drive videos =====
+// ===== Google Drive photos and videos =====
 (function (PMS) {
 
     const SCOPE = 'https://www.googleapis.com/auth/drive.file'; // only files this portal creates
     const API = 'https://www.googleapis.com/drive/v3';
-    let token = null, expires = 0, gis = null;
+    let token = null, expires = 0, gis = null, folder = null;
     const OFF = { enabled: false, clientId: '' };
 
     const drive = PMS.drive = {
@@ -50,6 +50,7 @@
             if (revoke && token) window.google?.accounts?.oauth2?.revoke(token);
             token = null;
             expires = 0;
+            folder = null;
         },
         async account() {
             const about = await (await call(API + '/about?fields=user(emailAddress)')).json();
@@ -69,7 +70,7 @@
         },
 
         authorize() {
-            if (!drive.canUpload()) return Promise.reject(new Error('Video upload is switched off in Dashboard → Settings.'));
+            if (!drive.canUpload()) return Promise.reject(new Error('Upload to Google Drive is switched off in Dashboard → Settings.'));
             if (drive.connected()) return Promise.resolve(token);
             if (!window.google?.accounts?.oauth2) return drive.prepare().then(() => { throw new Error('Google is ready now — please click Upload again.'); });
             return new Promise((resolve, reject) => {
@@ -90,11 +91,12 @@
 
         async upload(file, onProgress) {
             await drive.authorize();
-            const folder = await folderId();
+            // Looked up once, so several files never create several folders.
+            const parent = await (folder || (folder = folderId().catch(err => { folder = null; throw err; })));
             const start = await call('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': file.type || 'video/mp4' },
-                body: JSON.stringify({ name: file.name, parents: [folder] })
+                body: JSON.stringify({ name: file.name, parents: [parent] })
             });
             const location = start.headers.get('Location');
             if (!location) throw new Error('Drive did not accept the upload.');

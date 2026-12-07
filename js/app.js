@@ -81,7 +81,7 @@
             const found = PMS.search(await PMS.db.shopProducts(), q).slice(0, 6);
             if (input.value.trim() !== q || document.activeElement !== input) return;
             box.innerHTML = found.map(p => `<a href="${esc(PMS.link('product', { id: p.id }))}">
-                <span class="mini-thumb">${p.images[0] ? `<img src="${esc(p.images[0])}" alt="">` : icon('box')}</span>
+                <span class="mini-thumb">${p.images[0] ? `<img src="${esc(PMS.img(p.images[0], 160))}" alt="">` : icon('box')}</span>
                 <span class="line-main">${esc(p.name)}<small class="muted">${esc(p.category || '')}</small></span><strong>${PMS.price(p.price) || ''}</strong></a>`).join('')
                 + `<a class="all" href="${esc(PMS.link('store', { q }))}">${icon('search')} See all results for “${esc(q)}”</a>`;
             box.hidden = false;

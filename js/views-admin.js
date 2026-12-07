@@ -21,7 +21,7 @@
         catch (err) { console.error(err); if (live()) pane.innerHTML = PMS.empty('box', 'Could not load', err.message); }
     };
 
-    const thumb = src => `<span class="mini-thumb">${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : icon('box')}</span>`;
+    const thumb = src => `<span class="mini-thumb">${src ? `<img src="${esc(PMS.img(src, 160))}" alt="" loading="lazy">` : icon('box')}</span>`;
     const toolbar = inner => `<div class="toolbar">${inner}</div>`;
     const searchBox = (value, label) => `<input class="input grow" type="search" data-f="q" placeholder="${label}" value="${esc(value)}">`;
     const select = (key, value, options) => `<select class="input" data-f="${key}">${options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -326,15 +326,15 @@
                 const s = PMS.drive.settings;
                 PMS.drive.prepare().catch(() => {});
                 pane.innerHTML = `<form class="panel stack narrow-form">
-                    <h2>Google Drive video upload</h2>
-                    <label class="switch"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}><i></i><span>Allow staff to upload videos to Google Drive from this website</span></label>
+                    <h2>Google Drive photo and video upload</h2>
+                    <label class="switch"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}><i></i><span>Allow staff to upload photos and videos to Google Drive from this website</span></label>
                     <label class="field"><span>Google Client ID</span><input class="input" name="clientId" value="${esc(s.clientId || PMS.GOOGLE_CLIENT_ID)}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
                     <p class="muted">One-time setup in Google Cloud: see GOOGLE_DRIVE_SETUP.md. Add <code>${esc(location.origin)}</code> as an authorised JavaScript origin.</p>
                     <div class="row"><button class="btn btn-primary">Save settings</button>
                         ${PMS.drive.canUpload() ? (PMS.drive.connected()
                             ? '<button type="button" class="btn btn-outline" data-disconnect>Disconnect Google Drive</button>'
                             : '<button type="button" class="btn btn-outline" data-connect>Connect Google Drive</button>') : ''}</div>
-                    ${PMS.drive.connected() ? `<p class="notice">Google Drive access given${account ? ' by <strong>' + esc(account) + '</strong>' : ''}. Videos are saved in the “${esc(PMS.DRIVE_FOLDER_NAME)}” folder of that Drive.</p>` : ''}
+                    ${PMS.drive.connected() ? `<p class="notice">Google Drive access given${account ? ' by <strong>' + esc(account) + '</strong>' : ''}. Photos and videos are saved in the “${esc(PMS.DRIVE_FOLDER_NAME)}” folder of that Drive.</p>` : ''}
                 </form>`;
                 const form = $('form', pane);
                 form.onsubmit = async e => {
@@ -460,6 +460,7 @@
 
                 <div class="full media-box"><h4>Photos <small class="muted">First one is the cover. Up to ${MAX_IMAGES}.</small></h4>
                     <div class="media-grid" id="pf-images"></div>
+                    ${PMS.drive.canUpload() ? '' : '<p class="notice">Photos are saved to Google Drive. Allow it in Dashboard → Settings before adding photos.</p>'}
                     <label class="dropzone" id="drop-img">${icon('upload')} <span>Click or drop photos</span><input type="file" accept="image/*" multiple hidden id="pf-img-file"></label></div>
 
                 ${PMS.db.upgraded ? `<div class="full media-box"><h4>Videos (Google Drive) <small class="muted">Up to ${MAX_VIDEOS}.</small></h4>
@@ -486,7 +487,7 @@
 
         function drawImages() {
             $('#pf-images', m.el).innerHTML = images.map((im, i) => `<figure class="media-item">
-                <img src="${esc(im.url)}" alt="">${i === 0 ? '<span class="tag tag-off">Cover</span>' : ''}
+                <img src="${esc(PMS.img(im.url, 300))}" alt="">${i === 0 ? '<span class="tag tag-off">Cover</span>' : ''}
                 <figcaption><button type="button" data-img-move="-1" data-i="${i}" ${i ? '' : 'disabled'} title="Move earlier">${icon('left')}</button>
                     <button type="button" data-img-del="${i}" title="Remove">${icon('trash')}</button>
                     <button type="button" data-img-move="1" data-i="${i}" ${i < images.length - 1 ? '' : 'disabled'} title="Move later">${icon('right')}</button></figcaption></figure>`).join('');
@@ -502,6 +503,7 @@
         }
 
         async function addImages(files) {
+            if (!PMS.drive.canUpload()) return PMS.toast('Allow Google Drive in Dashboard → Settings to add photos.', 'warning');
             for (const file of Array.from(files)) {
                 if (!file.type.startsWith('image/')) continue;
                 if (images.length >= MAX_IMAGES) { PMS.toast(`Maximum ${MAX_IMAGES} photos.`, 'warning'); break; }
@@ -569,12 +571,20 @@
             if (linkInput?.value.trim()) { addLink(); if (linkInput.value.trim()) return; }
             const f = form.elements;
             const num = n => f[n].value === '' ? null : Number(f[n].value);
+            // Google's permission window must open straight from the Save click.
+            const access = images.some(i => i.file) ? PMS.drive.authorize() : Promise.resolve();
             setBusy(1);
             const label = saveBtn.textContent;
             saveBtn.textContent = 'Saving…';
             try {
                 // Uploaded photos keep their link, so a retry never uploads them twice.
-                await Promise.all(images.filter(i => i.file).map(async i => { const url = await PMS.uploadImage(i.file); URL.revokeObjectURL(i.url); i.url = url; delete i.file; }));
+                await access;
+                for (const i of images.filter(x => x.file)) {
+                    const url = await PMS.uploadImage(i.file);
+                    URL.revokeObjectURL(i.url);
+                    i.url = url;
+                    delete i.file;
+                }
                 drawImages();
                 const data = {
                     name: f.name.value.trim(), category: f.category.value, brand: f.brand.value.trim(),

@@ -6,7 +6,7 @@
         el.innerHTML = PMS.empty('user', 'Sign in to ' + what, '', '<button class="btn btn-primary" id="si">Sign in with Google</button>');
         $('#si', el).onclick = () => PMS.auth.signIn();
     };
-    const thumb = src => `<span class="mini-thumb">${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : icon('box')}</span>`;
+    const thumb = src => `<span class="mini-thumb">${src ? `<img src="${esc(PMS.img(src, 160))}" alt="" loading="lazy">` : icon('box')}</span>`;
     const stepper = (id, qty) => `<span class="stepper"><button type="button" data-step="-1" data-id="${esc(id)}" aria-label="Less">${icon('minus')}</button>
         <input type="number" min="1" max="9999" value="${Number(qty) || 1}" data-qty="${esc(id)}" aria-label="Quantity"><button type="button" data-step="1" data-id="${esc(id)}" aria-label="More">${icon('plus')}</button></span>`;
     const addressText = a => a ? [a.name, a.line1, a.city, a.state, a.pincode, a.country, a.phone].filter(Boolean).join(', ') : '';

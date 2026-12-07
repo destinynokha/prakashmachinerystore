@@ -1,4 +1,4 @@
-// ===== Image upload (Supabase Storage) =====
+// ===== Photo upload (Google Drive) =====
 (function (PMS) {
 
     function compress(file, maxSide, quality) {
@@ -22,13 +22,16 @@
         });
     }
 
+    // Photos are stored in Google Drive. Nothing new goes to Supabase Storage.
     PMS.uploadImage = async function (file) {
         const blob = await compress(file, 1200, 0.82);
-        const path = 'products/' + crypto.randomUUID() + '.jpg';
-        const bucket = PMS.sb.storage.from('product-images');
-        const res = await bucket.upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
-        if (res.error) throw res.error;
-        return bucket.getPublicUrl(path).data.publicUrl;
+        const name = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+        const saved = await PMS.drive.upload(new File([blob], name, { type: 'image/jpeg' }));
+        return PMS.drive.thumbUrl(saved.id, 1200);
     };
+
+    // Ask Drive for a smaller copy where only a small picture is shown. Other links are left alone.
+    PMS.img = (url, width) => String(url || '').startsWith('https://drive.google.com/thumbnail?')
+        ? url.replace(/([?&]sz=w)\d+/, '$1' + width) : url;
 
 })(PMS);

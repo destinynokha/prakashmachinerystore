@@ -15,7 +15,7 @@
         const href = esc(link('product', { id: p.id }));
         return `<article class="card product-card ${p.in_stock ? '' : 'is-out'}">
             <a class="thumb" href="${href}">
-                ${p.images[0] ? `<img src="${esc(p.images[0])}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : `<span class="no-img">${icon('box', 'xl')}</span>`}
+                ${p.images[0] ? `<img src="${esc(PMS.img(p.images[0], 500))}" alt="${esc(p.name)}" loading="lazy" decoding="async">` : `<span class="no-img">${icon('box', 'xl')}</span>`}
                 ${!p.in_stock ? '<span class="tag tag-out">Out of stock</span>' : off ? `<span class="tag tag-off">${off}% off</span>` : ''}
                 ${p.videos.length ? `<span class="tag tag-video">${icon('play')} Video</span>` : ''}
             </a>
@@ -70,7 +70,7 @@
             const inCat = products.filter(p => p.category === c.name);
             const img = inCat.find(p => p.images[0])?.images[0];
             return inCat.length ? `<a class="cat-tile" href="${esc(link('store', { cat: c.name }))}">
-                <span class="cat-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : icon('box', 'xl')}</span>
+                <span class="cat-img">${img ? `<img src="${esc(PMS.img(img, 300))}" alt="" loading="lazy">` : icon('box', 'xl')}</span>
                 <strong>${esc(c.name)}</strong><small>${inCat.length} item${inCat.length > 1 ? 's' : ''}</small></a>` : '';
         }).join('');
         const S = PMS.STORE;
@@ -283,27 +283,37 @@
         drawFilters(); chips(); drawResults();
     };
 
+    // One photo or video, as shown on the product page and in the viewer.
+    const mediaSlide = (m, title, imgClass) => m.type === 'img'
+        ? `<img src="${esc(m.src)}" alt="${esc(title)}" class="${imgClass}" draggable="false">`
+        : `<button type="button" class="video-poster" aria-label="Play video"><img src="${esc(PMS.drive.thumbUrl(m.id, 1000))}" alt="" draggable="false"><span class="play-badge">${icon('play')}</span><span class="video-title">${esc(m.title || 'Product video')}</span></button>`;
+    const videoPlayer = (m, title) => `<iframe src="${esc(PMS.drive.embedUrl(m.id))}" title="${esc(m.title || title)}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    const mediaThumb = (m, i, attr) => `<button type="button" class="gthumb" ${attr}="${i}" aria-label="${m.type === 'video' ? 'Video' : 'Image'} ${i + 1}">
+        <img src="${esc(m.type === 'img' ? PMS.img(m.src, 160) : PMS.drive.thumbUrl(m.id, 160))}" alt="" loading="lazy">${m.type === 'video' ? icon('play', 'on-thumb') : ''}</button>`;
+
     // Full-size viewer: arrow buttons, keyboard arrows, drag or swipe, mouse wheel, thumbnails.
-    function viewImages(title, images, start, onClose) {
-        const many = images.length > 1;
+    function viewMedia(title, media, start, onClose) {
+        const many = media.length > 1;
         let at = start, fromX = null, wheelAt = 0;
         const m = PMS.modal({
             title, size: 'xl',
             body: `<div class="viewer">
-                <div class="viewer-stage ${many ? 'many' : ''}"><img class="zoomed" alt="${esc(title)}" draggable="false">
-                    ${many ? `<button type="button" class="stage-nav prev" data-v="-1" aria-label="Previous image">${icon('left')}</button>
-                    <button type="button" class="stage-nav next" data-v="1" aria-label="Next image">${icon('right')}</button>` : ''}</div>
-                ${many ? `<p class="viewer-count muted" aria-live="polite"></p><div class="viewer-thumbs">${images.map((src, i) =>
-                    `<button type="button" class="gthumb" data-to="${i}" aria-label="Image ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>` : ''}</div>`,
+                <div class="viewer-stage ${many ? 'many' : ''}"><div class="viewer-slide"></div>
+                    ${many ? `<button type="button" class="stage-nav prev" data-v="-1" aria-label="Previous">${icon('left')}</button>
+                    <button type="button" class="stage-nav next" data-v="1" aria-label="Next">${icon('right')}</button>` : ''}</div>
+                ${many ? `<p class="viewer-count muted" aria-live="polite"></p>
+                    <div class="viewer-thumbs">${media.map((x, i) => mediaThumb(x, i, 'data-to')).join('')}</div>` : ''}</div>`,
             onClose: () => { document.removeEventListener('keydown', onKey); onClose(at); }
         });
-        const img = $('.zoomed', m.el), area = $('.viewer-stage', m.el);
+        const slide = $('.viewer-slide', m.el), area = $('.viewer-stage', m.el);
 
-        function go(i) {
-            at = (i + images.length) % images.length;
-            img.src = images[at];
+        // Replacing the slide also stops a video that was playing.
+        function go(i, play) {
+            at = (i + media.length) % media.length;
+            const item = media[at];
+            slide.innerHTML = play && item.type === 'video' ? videoPlayer(item, title) : mediaSlide(item, title, 'zoomed');
             if (!many) return;
-            $('.viewer-count', m.el).textContent = `${at + 1} / ${images.length}`;
+            $('.viewer-count', m.el).textContent = `${at + 1} / ${media.length}`;
             $$('[data-to]', m.el).forEach((t, n) => t.classList.toggle('active', n === at));
             $(`[data-to="${at}"]`, m.el).scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
@@ -315,14 +325,14 @@
         document.addEventListener('keydown', onKey);
 
         m.el.addEventListener('click', e => {
+            if (e.target.closest('.video-poster')) return go(at, true);
             const b = e.target.closest('[data-v],[data-to]');
             if (b) go(b.dataset.to ? Number(b.dataset.to) : at + Number(b.dataset.v));
         });
         if (many) {
-            area.addEventListener('pointerdown', e => {
-                if (e.target.closest('button')) return;
-                fromX = e.clientX;
-                area.setPointerCapture(e.pointerId);
+            area.addEventListener('pointerdown', e => { if (!e.target.closest('.stage-nav')) fromX = e.clientX; });
+            area.addEventListener('pointermove', e => {
+                if (fromX != null && e.buttons && Math.abs(e.clientX - fromX) > 10) area.setPointerCapture(e.pointerId);
             });
             area.addEventListener('pointerup', e => {
                 if (fromX != null && Math.abs(e.clientX - fromX) > 40) go(at + (e.clientX < fromX ? 1 : -1));
@@ -338,7 +348,7 @@
                 go(at + (delta > 0 ? 1 : -1));
             }, { passive: false });
         }
-        go(at);
+        go(at, true); // a video opened from the page starts loading straight away
     }
 
     // ---------- Product page ----------
@@ -363,8 +373,7 @@
             ${!p.is_active ? '<div class="notice">Hidden from customers. Only staff can see this page.</div>' : ''}
             <div class="pdp">
                 <div class="gallery">
-                    <div class="thumbs" id="thumbs">${media.map((m, i) => `<button class="gthumb" data-i="${i}" aria-label="${m.type === 'video' ? 'Video' : 'Image'} ${i + 1}">
-                        <img src="${esc(m.type === 'img' ? m.src : PMS.drive.thumbUrl(m.id, 160))}" alt="" loading="lazy">${m.type === 'video' ? icon('play', 'on-thumb') : ''}</button>`).join('')}</div>
+                    <div class="thumbs" id="thumbs">${media.map((x, i) => mediaThumb(x, i, 'data-i')).join('')}</div>
                     <div class="stage-wrap"><div class="stage" id="stage"></div>
                         ${media.length > 1 ? `<button class="stage-nav prev" data-step="-1" aria-label="Previous">${icon('left')}</button><button class="stage-nav next" data-step="1" aria-label="Next">${icon('right')}</button>` : ''}
                     </div>
@@ -393,21 +402,17 @@
             ${related.length ? `<section class="block"><div class="block-head"><h2>Similar products</h2></div><div class="rail">${related.map(card).join('')}</div></section>` : ''}
         </div>`;
 
-        // ----- gallery: the video player loads only when asked for -----
+        // ----- gallery: the video player loads only in the viewer, when asked for -----
         let at = 0;
         const stage = $('#stage', el);
-        function show(i, play) {
+        function show(i) {
             if (!media.length) { stage.innerHTML = `<span class="no-img">${icon('box', 'xl')}</span>`; return; }
             at = (i + media.length) % media.length;
-            const m = media[at];
-            if (m.type === 'img') stage.innerHTML = `<img src="${esc(m.src)}" alt="${esc(p.name)}" class="zoomable">`;
-            else if (play) stage.innerHTML = `<iframe src="${esc(PMS.drive.embedUrl(m.id))}" title="${esc(m.title || p.name)}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
-            else stage.innerHTML = `<button class="video-poster" id="play" aria-label="Play video"><img src="${esc(PMS.drive.thumbUrl(m.id, 1000))}" alt=""><span class="play-badge">${icon('play')}</span><span class="video-title">${esc(m.title || 'Product video')}</span></button>`;
-            $$('.gthumb', el).forEach((t, n) => t.classList.toggle('active', n === at));
-            $('#play', stage)?.addEventListener('click', () => show(at, true));
+            stage.innerHTML = mediaSlide(media[at], p.name, 'zoomable');
+            $$('#thumbs .gthumb', el).forEach((t, n) => t.classList.toggle('active', n === at));
         }
         show(0);
-        $('#thumbs', el).onclick = e => { const t = e.target.closest('[data-i]'); if (t) show(Number(t.dataset.i), media[t.dataset.i].type === 'video'); };
+        $('#thumbs', el).onclick = e => { const t = e.target.closest('[data-i]'); if (t) show(Number(t.dataset.i)); };
         $$('[data-step]', el).forEach(b => b.onclick = () => show(at + Number(b.dataset.step)));
         let startX = null;
         stage.addEventListener('touchstart', e => { startX = e.touches[0].clientX; }, { passive: true });
@@ -417,8 +422,7 @@
             startX = null;
         });
         stage.addEventListener('click', e => {
-            // Photos come first in `media`, so the positions match.
-            if (e.target.classList.contains('zoomable')) viewImages(p.name, p.images, at, show);
+            if (e.target.closest('.zoomable, .video-poster')) viewMedia(p.name, media, at, show);
         });
 
         const qty = () => Math.max(1, Math.min(9999, parseInt($('#qty', el)?.value, 10) || 1));

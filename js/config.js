@@ -9,10 +9,10 @@ PMS.supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIs
 // Must match the owner address in supabase-setup.sql (is_staff function).
 PMS.OWNER_EMAIL = "prakashmachinerystore03@gmail.com";
 
-// Video upload is switched on in Dashboard -> Settings (see GOOGLE_DRIVE_SETUP.md).
+// Photo and video upload is switched on in Dashboard -> Settings (see GOOGLE_DRIVE_SETUP.md).
 // Pre-fills the Settings field. Public value; upload stays off until saved there.
 PMS.GOOGLE_CLIENT_ID = "75759391284-und33un9htdka99l6nduu2g05r488c65.apps.googleusercontent.com";
-PMS.DRIVE_FOLDER_NAME = "PMS Product Videos";
+PMS.DRIVE_FOLDER_NAME = "PMS Product Media";
 
 PMS.STORE = {
     name: "Prakash Machinery Store",

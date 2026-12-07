@@ -1,4 +1,7 @@
-# Google Drive videos
+# Google Drive photos and videos
+
+**Adding new photos needs the one-time setup below.** New photos are saved to Google Drive only.
+Photos uploaded earlier stay in Supabase Storage and keep working.
 
 ## Pasting links (works with no setup)
 
@@ -17,18 +20,18 @@
    `https://prakashmachinerystore.com`, `https://www.prakashmachinerystore.com` if used, and
    `http://localhost:8788` for local testing.
 5. Copy the **Client ID**. On the website open **Dashboard → Settings**, paste it, turn on
-   **Allow staff to upload videos**, save, then click **Connect Google Drive** and approve.
+   **Allow staff to upload photos and videos**, save, then click **Connect Google Drive** and approve.
    Do **not** enter a client secret anywhere.
 
 Google's permission lasts about an hour. After that, the next upload opens Google's window again
 for a quick confirmation. Each staff member gives permission with their own Google account.
 
-Videos upload into a folder called **PMS Product Videos** in the Drive of whoever is uploading, and
+Photos and videos upload into a folder called **PMS Product Media** in the Drive of whoever is uploading, and
 are shared as "anyone with the link can view". The portal can only see files it created itself.
 
 ## Things to know
 
 - Drive processes a new video for a few minutes before it plays.
-- Videos use the uploader's Drive storage.
+- Photos and videos use the uploader's Drive storage. Deleting a file in Drive removes it from the shop.
 - Drive limits playback of very popular files for a day ("download quota exceeded").
 - Removing a video from a product does not delete the file in Drive.
