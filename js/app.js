@@ -1,168 +1,135 @@
-// ===== App Router & Initialization (Supabase) =====
+// ===== Router, header and start-up =====
 (function (PMS) {
+    const { $, $$, esc, icon } = PMS;
+    let sequence = 0;
 
-    PMS.go = function (page, params) {
-        params = params || {};
-        var el = document.getElementById('app-content');
-        if (!el) return;
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+    function parse() {
+        // Accepts "#/store?x=1" and the older "#store?x=1".
+        const [path, query] = location.hash.replace(/^#\/?/, '').split('?');
+        return { page: path || 'home', params: Object.fromEntries(new URLSearchParams(query || '')) };
+    }
 
-        var qs = Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '';
-        history.pushState({ page: page, params: params }, '', '#' + page + qs);
-        updateActiveLinks(page);
-        render(el, page, params);
+    async function render(keepScroll) {
+        const { page, params } = parse();
+        const view = PMS.views[page] || PMS.views.home;
+        const mine = ++sequence;
+        const alive = () => mine === sequence;
+        $$('.overlay').forEach(o => o.remove());
+        document.body.classList.remove('no-scroll', 'sheet-open', 'menu-open');
+        $('#suggest').hidden = true;
+        PMS.onWishlist = null;
+
+        // A fresh element per page, so no earlier page's handlers survive.
+        const old = $('#app-content');
+        const el = old.cloneNode(false);
+        const y = window.scrollY;
+        if (keepScroll) el.style.minHeight = old.offsetHeight + 'px';
+        old.replaceWith(el);
+        if (page !== 'store') $('#search').value = '';
+        $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === (PMS.views[page] ? page : 'home')));
+
+        try {
+            await view(el, params, alive);
+            if (!alive()) return;
+            el.style.minHeight = '';
+            window.scrollTo(0, keepScroll ? y : 0);
+        } catch (err) {
+            console.error(err);
+            if (alive()) el.innerHTML = PMS.empty('box', 'Could not load this page', 'Check your connection.', '<button class="btn btn-primary" onclick="PMS.reload()">Try again</button>');
+        }
+    }
+
+    PMS.reload = () => render(true);
+    PMS.go = (page, params) => {
+        const target = PMS.link(page === 'home' ? '' : page, params);
+        if (location.hash === target) render(); else location.hash = target;
     };
 
-    function updateActiveLinks(page) {
-        // Desktop/Mobile Drawer
-        ['home', 'store', 'pay', 'wish', 'cart', 'admin'].forEach(function (p) {
-            var l = document.getElementById(p + '-link'), ml = document.getElementById('m-' + p + '-link'), bl = document.getElementById('b-' + p);
-            if (l) l.classList[page === p ? 'add' : 'remove']('active');
-            if (ml) ml.classList[page === p ? 'add' : 'remove']('active');
-            if (bl) bl.classList[page === (p === 'wish' ? 'wishlist' : p) ? 'add' : 'remove']('active');
-        });
-        // Bottom nav specific
-        ['home', 'store', 'pay', 'cart'].forEach(function (p) {
-            var bl = document.getElementById('b-' + p);
-            if (bl) bl.classList[page === p ? 'add' : 'remove']('active');
-        });
+    // ---------- Header ----------
+    function drawAccount() {
+        const user = PMS.auth.user;
+        $('#account').innerHTML = user ? `<button class="head-btn" id="account-btn" aria-haspopup="true">
+                ${user.user_metadata.avatar_url ? `<img class="avatar" src="${esc(user.user_metadata.avatar_url)}" alt="" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.removeAttribute('hidden')">` : ''}
+                <span ${user.user_metadata.avatar_url ? 'hidden' : ''}>${icon('user')}</span>
+                <span class="hide-mobile">${esc((user.user_metadata.full_name || user.email).split(' ')[0])}</span></button>
+            <div class="menu" id="account-menu" hidden>
+                <div class="menu-head"><strong>${esc(user.user_metadata.full_name || 'Account')}</strong><small>${esc(user.email)}</small></div>
+                <a href="#/account?tab=orders">${icon('box')} My orders</a>
+                <a href="#/account?tab=wishlist">${icon('heart')} Wishlist</a>
+                <a href="#/account?tab=addresses">${icon('pin')} Addresses</a>
+                <a href="#/account?tab=profile">${icon('user')} Profile</a>
+                ${PMS.auth.isStaff ? `<a href="#/admin">${icon('settings')} Store dashboard</a>` : ''}
+                <button id="sign-out">${icon('logout')} Sign out</button></div>`
+            : `<button class="head-btn login" id="sign-in">${icon('user')} <span>Sign in</span></button>`;
+        $$('[data-staff]').forEach(a => a.hidden = !PMS.auth.isStaff);
+        $('#sign-in')?.addEventListener('click', () => PMS.auth.signIn());
+        $('#sign-out')?.addEventListener('click', () => PMS.auth.signOut());
     }
 
-    function render(el, page, params) {
-        switch (page) {
-            case 'store': PMS.renderStore(el); break;
-            case 'product': PMS.renderProduct(el, params); break;
-            case 'cart': PMS.renderCart(el); break;
-            case 'wishlist': PMS.renderWishlist(el); break;
-            case 'pay': PMS.renderPay(el); break;
-            case 'admin': PMS.renderAdmin(el); break;
-            default: PMS.renderHome(el);
+    async function drawCategoryBar() {
+        const cats = await PMS.db.categories().catch(() => []);
+        $('#catbar').innerHTML = `<a href="#/store">All products</a>` + cats.map(c => `<a href="${esc(PMS.link('store', { cat: c.name }))}">${esc(c.name)}</a>`).join('');
+    }
+
+    function setupSearch() {
+        const form = $('#search-form'), input = $('#search'), box = $('#suggest');
+        const submit = () => { box.hidden = true; input.blur(); const q = input.value.trim(); PMS.go('store', q ? { q } : {}); };
+        form.onsubmit = e => { e.preventDefault(); submit(); };
+        input.oninput = PMS.debounce(async () => {
+            const q = input.value.trim();
+            if (q.length < 2) { box.hidden = true; return; }
+            const found = PMS.search(await PMS.db.shopProducts(), q).slice(0, 6);
+            if (input.value.trim() !== q || document.activeElement !== input) return;
+            box.innerHTML = found.map(p => `<a href="${esc(PMS.link('product', { id: p.id }))}">
+                <span class="mini-thumb">${p.images[0] ? `<img src="${esc(p.images[0])}" alt="">` : icon('box')}</span>
+                <span class="line-main">${esc(p.name)}<small class="muted">${esc(p.category || '')}</small></span><strong>${PMS.price(p.price) || ''}</strong></a>`).join('')
+                + `<a class="all" href="${esc(PMS.link('store', { q }))}">${icon('search')} See all results for “${esc(q)}”</a>`;
+            box.hidden = false;
+        }, 150);
+        input.onkeydown = e => { if (e.key === 'Escape') box.hidden = true; };
+        box.onclick = () => { box.hidden = true; input.blur(); };
+        document.addEventListener('click', e => { if (!form.contains(e.target)) box.hidden = true; });
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        $$('[data-icon]').forEach(n => n.insertAdjacentHTML('afterbegin', icon(n.dataset.icon)));
+        PMS.cart.badge();
+
+        if (!window.supabase) {
+            $('#app-content').innerHTML = PMS.empty('box', 'Could not load the store', 'Check your internet connection and refresh.');
+            return;
         }
-    }
-
-    window.addEventListener('popstate', function (e) {
-        var el = document.getElementById('app-content');
-        if (e.state) render(el, e.state.page, e.state.params);
-        else render(el, 'home', {});
-    });
-
-    document.addEventListener('DOMContentLoaded', function () {
-        // Initialize Supabase client
+        // Supabase reads the sign-in token from the address bar, so create it before routing.
+        const returning = /access_token=|error_description=/.test(location.hash) || /[?&]code=/.test(location.search);
         PMS.sb = supabase.createClient(PMS.supabaseUrl, PMS.supabaseKey);
+        PMS.auth.init();
+        setupSearch();
 
-        // Initialize auth
-        PMS.initAuth();
-
-        // Navbar bindings
-        var logo = document.getElementById('navbar-logo');
-        if (logo) logo.onclick = function (e) { e.preventDefault(); PMS.go('home'); };
-
-        var loginBtn = document.getElementById('login-btn');
-        if (loginBtn) loginBtn.onclick = function () { PMS.signIn(); };
-
-        var avatarBtn = document.getElementById('user-avatar-btn');
-        var userMenu = document.getElementById('user-menu');
-        if (avatarBtn && userMenu) {
-            avatarBtn.onclick = function (e) { e.stopPropagation(); userMenu.classList.toggle('open'); };
-            document.addEventListener('click', function () { userMenu.classList.remove('open'); });
-        }
-
-        var signOutBtn = document.getElementById('sign-out-btn');
-        if (signOutBtn) signOutBtn.onclick = function () { PMS.signOut(); PMS.go('home'); };
-
-        var cartLink = document.getElementById('cart-link');
-        if (cartLink) cartLink.onclick = function (e) { e.preventDefault(); PMS.go('cart'); };
-
-        var adminLink = document.getElementById('admin-link');
-        if (adminLink) adminLink.onclick = function (e) { e.preventDefault(); PMS.go('admin'); };
-
-        var homeLink = document.getElementById('home-link');
-        if (homeLink) homeLink.onclick = function (e) { e.preventDefault(); PMS.go('home'); };
-
-        var storeLink = document.getElementById('store-link');
-        if (storeLink) storeLink.onclick = function (e) { e.preventDefault(); PMS.go('store'); };
-
-        var wishLink = document.getElementById('wish-link');
-        if (wishLink) wishLink.onclick = function (e) { e.preventDefault(); PMS.go('wishlist'); };
-
-        var payLink = document.getElementById('pay-link');
-        if (payLink) payLink.onclick = function (e) { e.preventDefault(); PMS.go('pay'); };
-
-        var searchToggle = document.getElementById('mobile-search-toggle');
-        var searchBar = document.querySelector('.navbar-search');
-        if (searchToggle && searchBar) {
-            searchToggle.onclick = function () { searchBar.classList.toggle('open'); if (searchBar.classList.contains('open')) searchBar.querySelector('input').focus(); };
-        }
-
-        // --- Mobile Drawer Logic ---
-        var mToggle = document.getElementById('mobile-menu-toggle');
-        var mDrawer = document.getElementById('mobile-drawer');
-        var mClose = document.getElementById('mobile-drawer-close');
-
-        function closeDrawer() { if (mDrawer) mDrawer.classList.remove('open'); }
-        if (mToggle && mDrawer) mToggle.onclick = function () { mDrawer.classList.add('open'); };
-        if (mClose) mClose.onclick = closeDrawer;
-        if (mDrawer) mDrawer.onclick = function (e) { if (e.target === mDrawer) closeDrawer(); };
-
-        ['home', 'store', 'pay', 'wish', 'cart', 'admin'].forEach(function (k) {
-            var el = document.getElementById('m-' + k + '-link');
-            if (el) el.onclick = function (e) { e.preventDefault(); closeDrawer(); PMS.go(k === 'wish' ? 'wishlist' : k); };
+        document.addEventListener('click', e => {
+            const menu = $('#account-menu');
+            if (menu) menu.hidden = e.target.closest('#account-btn') ? !menu.hidden : true;
         });
 
-        var mLoginBtn = document.getElementById('m-login-btn');
-        if (mLoginBtn) mLoginBtn.onclick = function () { closeDrawer(); PMS.signIn(); };
-
-        var mSignOutBtn = document.getElementById('m-signout-btn');
-        if (mSignOutBtn) mSignOutBtn.onclick = function () { closeDrawer(); PMS.signOut(); PMS.go('home'); };
-
-        var mOrdersBtn = document.getElementById('m-orders-btn');
-        if (mOrdersBtn) mOrdersBtn.onclick = function () { closeDrawer(); PMS.toast('Orders page coming soon!', 'info'); };
-
-        // Bottom Nav Bindings
-        ['home', 'store', 'cart', 'pay'].forEach(function (k) {
-            var el = document.getElementById('b-' + k);
-            if (el) el.onclick = function (e) { e.preventDefault(); PMS.go(k); };
-        });
-        // ---------------------------
-
-        PMS.updateCartBadge();
-        PMS.onAuth(function (user) {
-            PMS.updateCartBadge();
-
-            // Update Mobile Drawer Auth UI
-            var mLogin = document.getElementById('m-login-btn');
-            var mUserSec = document.getElementById('m-user-section');
-            var mWish = document.getElementById('m-wish-link');
-            var mCart = document.getElementById('m-cart-link');
-            var mAdmin = document.getElementById('m-admin-link');
-
-            if (user) {
-                if (mLogin) mLogin.classList.add('hidden');
-                if (mUserSec) mUserSec.classList.remove('hidden');
-                if (mWish) mWish.classList.remove('hidden');
-                if (mCart) mCart.classList.remove('hidden');
-                document.getElementById('m-user-name').textContent = user.user_metadata.full_name || 'User';
-                document.getElementById('m-user-email').textContent = user.email;
-                document.getElementById('m-user-avatar').src = user.user_metadata.avatar_url || 'https://ui-avatars.com/api/?name=' + user.email;
-                if (mAdmin && PMS.isOwner()) mAdmin.classList.remove('hidden');
-            } else {
-                if (mLogin) mLogin.classList.remove('hidden');
-                if (mUserSec) mUserSec.classList.add('hidden');
-                if (mWish) mWish.classList.add('hidden');
-                if (mCart) mCart.classList.add('hidden');
-                if (mAdmin) mAdmin.classList.add('hidden');
-            }
+        let first = true;
+        PMS.auth.onChange(() => {
+            drawAccount();
+            if (!first) render(true);
         });
 
-        // Parse initial hash
-        var hash = location.hash.replace('#', '');
-        if (hash) {
-            var parts = hash.split('?'), page = parts[0], params = {};
-            if (parts[1]) new URLSearchParams(parts[1]).forEach(function (v, k) { params[k] = v; });
-            PMS.go(page || 'home', params);
-        } else {
-            PMS.go('home');
-        }
+        await Promise.all([PMS.db.checkSchema().catch(() => {}), PMS.auth.ready]);
+        if (returning) history.replaceState(null, '', location.pathname + (sessionStorage.getItem('pms_return') || ''));
+        sessionStorage.removeItem('pms_return');
+        first = false;
+
+        drawAccount();
+        drawCategoryBar();
+        window.addEventListener('hashchange', () => render());
+        // Fresh data arrived after painting the cached copy.
+        window.addEventListener('pms:catalog', () => {
+            const { page } = parse();
+            if (['home', 'store', 'product'].includes(page) && !document.querySelector('.overlay, .stage iframe') && !document.body.classList.contains('sheet-open')) render(true);
+        });
+        render();
     });
 
 })(PMS);

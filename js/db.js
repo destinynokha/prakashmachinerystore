@@ -1,169 +1,195 @@
-// ===== Supabase Database =====
+// ===== Data layer (Supabase) =====
 (function (PMS) {
 
-    // ==================== PRODUCTS ====================
-    PMS.addProduct = function (data) {
-        data.created_at = new Date().toISOString();
-        data.updated_at = new Date().toISOString();
-        return PMS.sb.from('products').insert(data).select().single().then(function (res) {
-            if (res.error) throw res.error;
-            return res.data;
-        });
-    };
+    const CACHE = 'pms_catalog_v2';
+    let products = null, loading = null, categories = null, generation = 0;
 
-    PMS.updateProduct = function (id, data) {
-        data.updated_at = new Date().toISOString();
-        return PMS.sb.from('products').update(data).eq('id', id).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
+    const unwrap = res => { if (res.error) throw res.error; return res.data; };
+    const run = q => q.then(unwrap);
+    // For writes: row level security silently affects 0 rows, so ask for the rows back.
+    const changed = q => q.select().then(res => {
+        const data = unwrap(res);
+        if (!data.length) throw new Error('Not allowed, or the record no longer exists.');
+        return data;
+    });
 
-    PMS.deleteProduct = function (id) {
-        return PMS.sb.from('products').delete().eq('id', id).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
+    // Supabase returns at most 1000 rows per request.
+    async function all(build) {
+        const out = [];
+        for (let from = 0; ; from += 1000) {
+            const rows = await run(build().range(from, from + 999));
+            out.push(...rows);
+            if (rows.length < 1000) return out;
+        }
+    }
 
-    PMS.getProduct = function (id) {
-        return PMS.sb.from('products').select('*').eq('id', id).single().then(function (res) {
-            if (res.error) return null;
-            return res.data;
-        });
-    };
+    function normalise(p) {
+        p.images = p.images || [];
+        p.videos = Array.isArray(p.videos) ? p.videos : [];
+        p.specifications = p.specifications || {};
+        p.price = p.price == null ? null : Number(p.price);
+        p.mrp = p.mrp == null ? null : Number(p.mrp);
+        p.rating_avg = Number(p.rating_avg || 0);
+        p.rating_count = p.rating_count || 0;
+        p.is_active = p.is_active !== false;
+        return p;
+    }
 
-    PMS.getProducts = function (opts) {
-        opts = opts || {};
-        var q = PMS.sb.from('products').select('*');
+    function readCache() {
+        try { return JSON.parse(localStorage.getItem(CACHE)); } catch (e) { return null; }
+    }
 
-        if (opts.category && opts.category !== 'All') q = q.eq('category', opts.category);
+    function refresh() {
+        if (loading) return loading;
+        const gen = generation;
+        loading = all(() => PMS.sb.from('products').select('*').order('created_at', { ascending: false }).order('id'))
+            .then(rows => {
+                rows = rows.map(normalise);
+                if (gen !== generation) return rows;
+                const before = JSON.stringify(products);
+                products = rows;
+                loading = null;
+                const json = JSON.stringify(rows.filter(p => p.is_active));
+                try { localStorage.setItem(CACHE, json); } catch (e) { /* storage full */ }
+                if (before !== 'null' && before !== JSON.stringify(rows)) window.dispatchEvent(new Event('pms:catalog'));
+                return rows;
+            }, err => { if (gen === generation) loading = null; throw err; });
+        return loading;
+    }
 
-        if (opts.sortBy === 'price-low') q = q.order('price', { ascending: true, nullsFirst: false });
-        else if (opts.sortBy === 'price-high') q = q.order('price', { ascending: false, nullsFirst: true });
-        else if (opts.sortBy === 'name') q = q.order('name', { ascending: true });
-        else q = q.order('created_at', { ascending: false });
+    let fresh = false;
+    const db = PMS.db = {
+        // true once supabase-setup.sql (this version) has been run
+        upgraded: true,
 
-        return q.then(function (res) {
-            if (res.error) throw res.error;
-            var list = res.data || [];
-            if (opts.search) {
-                var s = opts.search.toLowerCase();
-                list = list.filter(function (p) {
-                    return (p.name || '').toLowerCase().includes(s) ||
-                        (p.description || '').toLowerCase().includes(s) ||
-                        (p.brand || '').toLowerCase().includes(s) ||
-                        (p.category || '').toLowerCase().includes(s);
-                });
+        // Once seen as upgraded, later visits do not wait for this check.
+        checkSchema() {
+            const check = PMS.sb.from('products').select('videos').limit(1).then(res => {
+                db.upgraded = !(res.error && /videos|column/i.test(res.error.message));
+                if (!res.error) localStorage.setItem('pms_schema', '2');
+                else if (!db.upgraded) localStorage.removeItem('pms_schema');
+            });
+            if (localStorage.getItem('pms_schema') !== '2') return check;
+            check.then(null, () => {});
+            return Promise.resolve();
+        },
+
+        // Paints from the last visit's copy at once, then refreshes in the background.
+        products(force) {
+            if (force) { generation++; loading = null; fresh = true; return refresh(); }
+            if (!products) products = readCache();
+            if (products) {
+                if (!fresh) { fresh = true; refresh().catch(err => console.error(err)); }
+                return Promise.resolve(products);
             }
-            return list;
-        });
-    };
+            fresh = true;
+            return refresh();
+        },
+        invalidate() { generation++; loading = null; fresh = false; categories = null; },
+        // Public listing: hidden products never show in the shop, even to staff.
+        async shopProducts() { return (await db.products()).filter(p => p.is_active); },
+        async product(id) {
+            let p = (await db.products()).find(x => x.id === id);
+            if (!p) p = (await db.products(true)).find(x => x.id === id);
+            return p || null;
+        },
 
-    PMS.getCategories = function () {
-        return PMS.sb.from('categories').select('*').order('name', { ascending: true }).then(function (res) {
-            if (res.error) throw res.error;
-            return res.data || [];
-        });
-    };
+        async saveProduct(data, id) {
+            data.updated_at = new Date().toISOString();
+            if (!db.upgraded) { delete data.videos; delete data.is_active; }
+            const rows = id
+                ? await changed(PMS.sb.from('products').update(data).eq('id', id))
+                : await changed(PMS.sb.from('products').insert(data));
+            await db.products(true);
+            return rows[0];
+        },
+        async updateProducts(ids, patch) {
+            await changed(PMS.sb.from('products').update({ ...patch, updated_at: new Date().toISOString() }).in('id', ids));
+            await db.products(true);
+        },
+        async deleteProducts(ids) {
+            await changed(PMS.sb.from('products').delete().in('id', ids));
+            await db.products(true);
+        },
 
-    PMS.addCategory = function (data) {
-        return PMS.sb.from('categories').insert(data).select().single().then(function (res) {
-            if (res.error) throw res.error;
-            return res.data;
-        });
-    };
+        async categories(force) {
+            if (force || !categories) categories = await run(PMS.sb.from('categories').select('*').order('sort_order').order('name'));
+            return categories;
+        },
+        async saveCategory(data, id) {
+            await changed(id ? PMS.sb.from('categories').update(data).eq('id', id) : PMS.sb.from('categories').insert(data));
+            categories = null;
+        },
+        async deleteCategory(id) { await changed(PMS.sb.from('categories').delete().eq('id', id)); categories = null; },
 
-    PMS.updateCategory = function (id, data) {
-        return PMS.sb.from('categories').update(data).eq('id', id).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
+        // ---------- Wishlist ----------
+        wishlist: new Set(),
+        async loadWishlist() {
+            db.wishlist = new Set();
+            if (!PMS.auth.user) return;
+            const rows = await run(PMS.sb.from('wishlists').select('product_id').eq('user_id', PMS.auth.user.id));
+            db.wishlist = new Set(rows.map(r => r.product_id));
+        },
+        async setWishlist(pid, on) {
+            const uid = PMS.auth.user.id;
+            if (on) await run(PMS.sb.from('wishlists').upsert({ user_id: uid, product_id: pid }, { onConflict: 'user_id,product_id' }));
+            else await run(PMS.sb.from('wishlists').delete().eq('user_id', uid).eq('product_id', pid));
+            db.wishlist[on ? 'add' : 'delete'](pid);
+        },
 
-    PMS.deleteCategory = function (id) {
-        return PMS.sb.from('categories').delete().eq('id', id).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
+        // ---------- Orders ----------
+        async createOrder(data) {
+            if (!db.upgraded) { delete data.customer_phone; delete data.address; delete data.note; }
+            return (await changed(PMS.sb.from('orders').insert({ ...data, status: 'new' })))[0];
+        },
+        myOrders: () => all(() => PMS.sb.from('orders').select('*').eq('user_id', PMS.auth.user.id).order('created_at', { ascending: false })),
+        allOrders: () => all(() => PMS.sb.from('orders').select('*').order('created_at', { ascending: false })),
+        async updateOrder(id, patch) {
+            return (await changed(PMS.sb.from('orders').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)))[0];
+        },
+        deleteOrder: id => changed(PMS.sb.from('orders').delete().eq('id', id)),
 
-    PMS.getLatestProducts = function (limit) {
-        return PMS.sb.from('products').select('*').order('created_at', { ascending: false }).limit(limit || 6).then(function (res) {
-            if (res.error) throw res.error;
-            return res.data || [];
-        });
-    };
+        // ---------- Profile & addresses ----------
+        async getProfile() {
+            if (!PMS.auth.user) return null;
+            return run(PMS.sb.from('profiles').select('*').eq('user_id', PMS.auth.user.id).maybeSingle());
+        },
+        async saveProfile(data) {
+            if (!PMS.auth.user) return;
+            await run(PMS.sb.from('profiles').upsert({ ...data, user_id: PMS.auth.user.id, updated_at: new Date().toISOString() }));
+        },
+        addresses: () => run(PMS.sb.from('addresses').select('*').eq('user_id', PMS.auth.user.id).order('is_default', { ascending: false }).order('created_at')),
+        async saveAddress(data, id) {
+            const uid = PMS.auth.user.id;
+            if (data.is_default) await run(PMS.sb.from('addresses').update({ is_default: false }).eq('user_id', uid));
+            await changed(id ? PMS.sb.from('addresses').update(data).eq('id', id) : PMS.sb.from('addresses').insert({ ...data, user_id: uid }));
+        },
+        deleteAddress: id => changed(PMS.sb.from('addresses').delete().eq('id', id)),
 
-    // ==================== ORDERS ====================
-    PMS.createOrder = function (data) {
-        data.status = 'new';
-        data.created_at = new Date().toISOString();
-        return PMS.sb.from('orders').insert(data).select().single().then(function (res) {
-            if (res.error) throw res.error;
-            return res.data;
-        });
-    };
+        // ---------- Reviews ----------
+        reviews: pid => run(PMS.sb.from('reviews').select('*').eq('product_id', pid).order('created_at', { ascending: false })),
+        myReviews: () => run(PMS.sb.from('reviews').select('*').eq('user_id', PMS.auth.user.id).order('created_at', { ascending: false })),
+        allReviews: () => all(() => PMS.sb.from('reviews').select('*').order('created_at', { ascending: false })),
+        async saveReview(data, id) {
+            await changed(id ? PMS.sb.from('reviews').update(data).eq('id', id) : PMS.sb.from('reviews').insert({ ...data, user_id: PMS.auth.user.id }));
+            await db.products(true);
+        },
+        async deleteReview(id) { await changed(PMS.sb.from('reviews').delete().eq('id', id)); await db.products(true); },
 
-    PMS.getOrders = function () {
-        return PMS.sb.from('orders').select('*').order('created_at', { ascending: false }).then(function (res) {
-            if (res.error) throw res.error;
-            return res.data || [];
-        });
-    };
-
-    PMS.updateOrderStatus = function (id, status) {
-        return PMS.sb.from('orders').update({ status: status, updated_at: new Date().toISOString() }).eq('id', id).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
-
-    // ==================== WISHLIST ====================
-    PMS.addToWishlist = function (uid, pid) {
-        return PMS.sb.from('wishlists').upsert({ user_id: uid, product_id: pid }, { onConflict: 'user_id,product_id' }).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
-
-    PMS.removeFromWishlist = function (uid, pid) {
-        return PMS.sb.from('wishlists').delete().eq('user_id', uid).eq('product_id', pid).then(function (res) {
-            if (res.error) throw res.error;
-        });
-    };
-
-    PMS.getWishlist = function (uid) {
-        return PMS.sb.from('wishlists').select('product_id').eq('user_id', uid).then(function (res) {
-            if (res.error) return [];
-            return (res.data || []).map(function (r) { return r.product_id; });
-        });
-    };
-
-    // ==================== LEADS ====================
-    PMS.createLead = function (data) {
-        data.created_at = new Date().toISOString();
-        return PMS.sb.from('leads').insert(data).select().single().then(function (res) {
-            if (res.error) throw res.error;
-            return res.data;
-        });
-    };
-
-    PMS.getLeads = function () {
-        return PMS.sb.from('leads').select('*').order('created_at', { ascending: false }).then(function (res) {
-            if (res.error) throw res.error;
-            return res.data || [];
-        });
-    };
-
-    // ==================== SEED DATA ====================
-    PMS.seedProducts = function () {
-        var seeds = [
-            { name: "INGCO Tools", description: "Complete range of INGCO power tools and hand tools. Premium quality for professional applications.", category: "INGCO Tools", brand: "INGCO", images: ["img/img1.png"], price: null, mrp: null, in_stock: true, specifications: {} },
-            { name: "Welding Machines", description: "Professional welding equipment. Arc, MIG, TIG welders with accessories and consumables.", category: "Welding Machines", brand: "", images: ["img/img2.png"], price: null, mrp: null, in_stock: true, specifications: {} },
-            { name: "Cutting Wheels", description: "High-quality cutting discs and grinding wheels for metal, stone, and concrete.", category: "Cutting Wheels", brand: "", images: ["img/img3.png"], price: null, mrp: null, in_stock: true, specifications: {} },
-            { name: "Angle Grinders", description: "Powerful angle grinders for cutting, grinding, and polishing with safety features.", category: "Angle Grinders", brand: "", images: ["img/img4.png"], price: null, mrp: null, in_stock: true, specifications: {} },
-            { name: "Power Tools", description: "Wide selection of drills, sanders, saws, and other professional-grade power tools.", category: "Power Tools", brand: "", images: ["img/img5.png"], price: null, mrp: null, in_stock: true, specifications: {} },
-            { name: "Machinery Equipment", description: "Industrial machinery and equipment with technical support and spare parts.", category: "Machinery Equipment", brand: "", images: ["img/img6.png"], price: null, mrp: null, in_stock: true, specifications: {} }
-        ];
-        return PMS.sb.from('products').insert(seeds).then(function (res) {
-            if (res.error) throw res.error;
-            console.log('Seeded products.');
-        });
+        // ---------- Leads & staff ----------
+        // No .select() here: customers may add a lead but not read leads back.
+        createLead: data => run(PMS.sb.from('leads').insert({ ...data, user_id: PMS.auth.user?.id || null })),
+        leads: () => all(() => PMS.sb.from('leads').select('*').order('created_at', { ascending: false })),
+        updateLead: (id, patch) => changed(PMS.sb.from('leads').update(patch).eq('id', id)),
+        deleteLead: id => changed(PMS.sb.from('leads').delete().eq('id', id)),
+        async getSetting(key) {
+            const row = await run(PMS.sb.from('settings').select('value').eq('key', key).maybeSingle());
+            return row ? row.value : null;
+        },
+        saveSetting: (key, value) => changed(PMS.sb.from('settings').upsert({ key, value, updated_at: new Date().toISOString() })),
+        staff: () => run(PMS.sb.from('staff').select('*').order('created_at')),
+        addStaff: data => changed(PMS.sb.from('staff').upsert(data)),
+        removeStaff: email => changed(PMS.sb.from('staff').delete().eq('email', email))
     };
 
 })(PMS);

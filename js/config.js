@@ -1,11 +1,18 @@
 // ===== Global Namespace & Config =====
 var PMS = window.PMS || {};
+PMS.views = {};
 
 // Supabase config — replace with your project values
 PMS.supabaseUrl = "https://ginjegfhiiwmvvhdbsac.supabase.co";
 PMS.supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdpbmplZ2ZoaWl3bXZ2aGRic2FjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE2NTkyNDgsImV4cCI6MjA4NzIzNTI0OH0.eU4r2LGa7gNT8K01VQ9TGdpyMEMyxkDJZD314jzU2Xk";
 
+// Must match the owner address in supabase-setup.sql (is_staff function).
 PMS.OWNER_EMAIL = "prakashmachinerystore03@gmail.com";
+
+// Video upload is switched on in Dashboard -> Settings (see GOOGLE_DRIVE_SETUP.md).
+// Pre-fills the Settings field. Public value; upload stays off until saved there.
+PMS.GOOGLE_CLIENT_ID = "75759391284-und33un9htdka99l6nduu2g05r488c65.apps.googleusercontent.com";
+PMS.DRIVE_FOLDER_NAME = "PMS Product Videos";
 
 PMS.STORE = {
     name: "Prakash Machinery Store",
@@ -20,5 +27,3 @@ PMS.STORE = {
     upiName: "Prakash Machinery Store",
     upiQr: "img/upi-qr.jpg"
 };
-
-PMS.CATEGORIES = ["INGCO Tools", "Welding Machines", "Cutting Wheels", "Angle Grinders", "Power Tools", "Machinery Equipment"];
